@@ -72,6 +72,10 @@ Valide com `curl -i https://SEU-DOMINIO/.well-known/oauth-authorization-server/b
 
 O Gemini também acrescenta `/.well-known/...` à própria URL do MCP (`https://SEU-DOMINIO/biacardoso/mcp/.well-known/oauth-authorization-server`, `.../openid-configuration`, `.../oauth-protected-resource`) e usa a primeira resposta que recebe. Se ali vier o HTML do SPA, a tela "Conectar-se a um servidor MCP" mostra **"Verifique o URL e tente de novo"**. O `.htaccess` do app encaminha esses caminhos ao backend, que responde com os mesmos metadados JSON. Valide com `curl -i https://SEU-DOMINIO/biacardoso/mcp/.well-known/oauth-authorization-server` (deve ser JSON, não HTML).
 
+### O que o Gemini pede (log de 14/12/2026)
+
+Ao clicar em "Avançar", o Gemini faz: `GET /biacardoso/mcp` (401) → `GET /biacardoso/.well-known/oauth-protected-resource` (200) → `GET /biacardoso/.well-known/oauth-authorization-server/biacardoso` → `POST /biacardoso/mcp` (`initialize` sem token). Quando o 3º passo respondia 200, ele parava no 4º com "Verifique o URL e tente de novo". No financas, que conecta, esse 3º passo responde **404**; por isso as variantes com sufixo de `oauth-authorization-server` e `openid-configuration` agora respondem 404 em JSON. Os pedidos ficam em `writable/logs/mcp-requests-AAAA-MM-DD.log`.
+
 ### Gemini com Client ID/Secret manuais
 
 Conectores que não fazem registro dinâmico (ex.: Gemini Enterprise) pedem Client ID, Client Secret, URL de autorização e URL de token. Gere o par com o redirect que o Gemini informar e use:
