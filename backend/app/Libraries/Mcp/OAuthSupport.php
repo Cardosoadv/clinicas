@@ -14,6 +14,12 @@ final class OAuthSupport
     /** Tempo de vida do código de autorização, em segundos. */
     public const CODE_TTL = 300;
 
+    /** Validade do refresh token, em segundos; renovada a cada uso (sem rotação, como pede o Gemini). */
+    public const REFRESH_TTL = 365 * 86400;
+
+    /** Grants aceitos pelo Authorization Server. */
+    public const GRANT_TYPES = ['authorization_code', 'refresh_token'];
+
     /** Challenge PKCE S256 de um code_verifier (RFC 7636). */
     public static function pkceChallenge(string $verifier): string
     {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Controllers;
 
+use App\Database\Migrations\CreateMcpOAuthRefreshTokens;
 use App\Database\Migrations\CreateMcpOAuthTables;
 use App\Libraries\Mcp\OAuthSupport;
 use CodeIgniter\Shield\Entities\User;
@@ -36,6 +37,10 @@ final class McpOAuthFlowTest extends CIUnitTestCase
         $forge = Database::forge($this->db);
         (new CreateMcpOAuthTables($forge))->down();
         (new CreateMcpOAuthTables($forge))->up();
+
+        require_once APPPATH . 'Database/Migrations/2026-12-14-180000_CreateMcpOAuthRefreshTokens.php';
+        (new CreateMcpOAuthRefreshTokens($forge))->down();
+        (new CreateMcpOAuthRefreshTokens($forge))->up();
     }
 
     protected function tearDown(): void
@@ -230,6 +235,32 @@ final class McpOAuthFlowTest extends CIUnitTestCase
         $toolsBody = json_decode((string) $toolsRes->response()->getBody(), true);
         $this->assertCount(6, $toolsBody['result']['tools']);
 
+        // 5b. Refresh token: novo access token, mesmo refresh token (sem rotação), antigo deixa de valer
+        $this->assertNotEmpty($tokenData['refresh_token']);
+        $refreshRes = $this->post('oauth/token', [
+            'grant_type'    => 'refresh_token',
+            'refresh_token' => $tokenData['refresh_token'],
+            'client_id'     => $client['client_id'],
+            'client_secret' => $client['client_secret'],
+        ]);
+        $refreshRes->assertStatus(200);
+        $novo = json_decode((string) $refreshRes->response()->getBody(), true);
+        $this->assertNotSame($tokenData['access_token'], $novo['access_token']);
+        $this->assertSame($tokenData['refresh_token'], $novo['refresh_token']);
+
+        $comAntigo = $this->withHeaders(['Authorization' => 'Bearer ' . $tokenData['access_token']])
+            ->withBodyFormat('json')->post('mcp', ['jsonrpc' => '2.0', 'id' => 9, 'method' => 'ping']);
+        $comAntigo->assertStatus(401);
+
+        $semSegredo = $this->post('oauth/token', [
+            'grant_type'    => 'refresh_token',
+            'refresh_token' => $tokenData['refresh_token'],
+            'client_id'     => $client['client_id'],
+        ]);
+        $semSegredo->assertStatus(401);
+
+        $tokenData = $novo;
+
         // 6. DELETE /mcp autenticado retorna 405 (sem sessão stateful)
         $delRes = $this->withHeaders([
             'Authorization' => 'Bearer ' . $tokenData['access_token'],
@@ -263,5 +294,33 @@ final class McpOAuthFlowTest extends CIUnitTestCase
         $this->assertArrayNotHasKey('client_secret_expires_at', $data);
         $this->assertArrayNotHasKey('client_name', $data);
         $this->assertSame('none', $data['token_endpoint_auth_method']);
+    }
+
+    /** Registro como o Gemini faz: 6 redirect URIs, client_secret_post e refresh_token. */
+    public function testRegistroNoFormatoDoGeminiDevolveRefreshToken(): void
+    {
+        $uris = [];
+        foreach (['r', 'a'] as $p) {
+            foreach (['oauth-redirect-sandbox', 'oauth-redirect-test', 'oauth-redirect'] as $h) {
+                $uris[] = "https://{$h}.googleusercontent.com/{$p}/user_bound_custom-mcp-123";
+            }
+        }
+
+        $res = $this->withBodyFormat('json')->post('oauth/register', [
+            'client_name'                => 'Google',
+            'redirect_uris'              => $uris,
+            'grant_types'                => ['authorization_code', 'refresh_token'],
+            'response_types'             => ['code'],
+            'token_endpoint_auth_method' => 'client_secret_post',
+        ]);
+
+        $res->assertStatus(201);
+        $data = json_decode((string) $res->response()->getBody(), true);
+        $this->assertSame(['authorization_code', 'refresh_token'], $data['grant_types']);
+        $this->assertCount(6, $data['redirect_uris']);
+        $this->assertNotEmpty($data['client_secret']);
+
+        $meta = json_decode((string) $this->get('.well-known/oauth-authorization-server')->response()->getBody(), true);
+        $this->assertContains('refresh_token', $meta['grant_types_supported']);
     }
 }

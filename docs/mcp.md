@@ -33,9 +33,10 @@ Mesmo desenho do OrdoJuris: o backend é também o *Authorization Server* (`app/
 | `GET /.well-known/oauth-authorization-server` | Metadados do servidor de autorização (RFC 8414) |
 | `POST /oauth/register` | Registro dinâmico de cliente (RFC 7591) — o Claude usa sozinho |
 | `GET/POST /oauth/authorize` | Tela de login (e-mail e senha do sistema) + consentimento |
-| `POST /oauth/token` | Troca o código (PKCE S256) por um *Personal Access Token* do Shield com escopo `mcp` |
+| `POST /oauth/token` | Troca o código (PKCE S256) por um *Personal Access Token* do Shield com escopo `mcp` e um *refresh token*; aceita `grant_type=refresh_token` (o Gemini exige) |
 
 - O usuário autoriza com o próprio login do sistema; o token emitido pertence a ele e pode ser revogado apagando-o em `auth_identities` (tipo `access_token`).
+- Refresh tokens valem 1 ano, renovado a cada uso, e não giram (o Gemini pede que o mesmo token seja devolvido); ao renovar, o access token anterior é revogado. Exigem a migration `CreateMcpOAuthRefreshTokens` (`php spark migrate`).
 - Códigos de autorização duram 5 minutos, são de uso único e só o hash é guardado. Tentativas de senha são limitadas (10/min por IP).
 - PKCE é obrigatório para clientes públicos; `redirect_uri` exige https (exceto localhost).
 - **Clientes que pedem Client ID/Secret prontos** (ex.: Gemini): `php spark mcp:cliente "Gemini" https://<redirect-uri-do-conector>` imprime o par. Guarde o secret: só o hash fica no banco.

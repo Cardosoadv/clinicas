@@ -7,6 +7,8 @@ namespace App\Controllers;
 use App\Libraries\Mcp\OAuthSupport;
 use App\Models\McpOAuthClientModel;
 use App\Models\McpOAuthCodeModel;
+use App\Models\McpOAuthRefreshTokenModel;
+use CodeIgniter\Shield\Entities\User;
 use CodeIgniter\HTTP\ResponseInterface;
 
 /**
@@ -54,7 +56,7 @@ class OAuth extends BaseController
             'scopes_supported'                      => [OAuthSupport::SCOPE],
             'response_types_supported'              => ['code'],
             'response_modes_supported'              => ['query'],
-            'grant_types_supported'                 => ['authorization_code'],
+            'grant_types_supported'                 => OAuthSupport::GRANT_TYPES,
             'code_challenge_methods_supported'      => ['S256'],
             'token_endpoint_auth_methods_supported' => self::AUTH_METHODS,
         ], ['Cache-Control' => 'no-store, max-age=0, no-cache']);
@@ -89,6 +91,12 @@ class OAuth extends BaseController
             $method = 'client_secret_post';
         }
 
+        // Devolve os grants pedidos que suportamos (o Gemini pede authorization_code + refresh_token).
+        $grantTypes = is_array($dados['grant_types'] ?? null) ? array_values(array_intersect(OAuthSupport::GRANT_TYPES, $dados['grant_types'])) : [];
+        if (!in_array('authorization_code', $grantTypes, true)) {
+            array_unshift($grantTypes, 'authorization_code');
+        }
+
         $name = isset($dados['client_name']) && is_string($dados['client_name']) ? substr(trim($dados['client_name']), 0, 255) : null;
         if ($name === '') {
             $name = null;
@@ -108,7 +116,7 @@ class OAuth extends BaseController
             'client_id_issued_at'        => time(),
             'redirect_uris'              => $redirectUris,
             'token_endpoint_auth_method' => $method,
-            'grant_types'                => ['authorization_code'],
+            'grant_types'                => $grantTypes,
             'response_types'             => ['code'],
             'scope'                      => OAuthSupport::SCOPE,
         ];
@@ -260,13 +268,11 @@ class OAuth extends BaseController
             }
         }
 
-        if (($params['grant_type'] ?? null) !== 'authorization_code') {
-            return $this->erro(400, 'unsupported_grant_type', 'Apenas grant_type=authorization_code é suportado.');
+        $grantType = $params['grant_type'] ?? null;
+        if (!in_array($grantType, OAuthSupport::GRANT_TYPES, true)) {
+            return $this->erro(400, 'unsupported_grant_type', 'Apenas grant_type=authorization_code ou refresh_token é suportado.');
         }
 
-        $code         = (string) ($params['code'] ?? '');
-        $redirectUri  = (string) ($params['redirect_uri'] ?? '');
-        $verifier     = (string) ($params['code_verifier'] ?? '');
         $clientId     = (string) ($params['client_id'] ?? '');
         $clientSecret = $params['client_secret'] ?? null;
 
@@ -276,17 +282,21 @@ class OAuth extends BaseController
             [$clientId, $clientSecret] = $basic;
         }
 
+        if ($grantType === 'refresh_token') {
+            return $this->renovarToken((string) ($params['refresh_token'] ?? ''), $clientId, $clientSecret);
+        }
+
+        $code         = (string) ($params['code'] ?? '');
+        $redirectUri  = (string) ($params['redirect_uri'] ?? '');
+        $verifier     = (string) ($params['code_verifier'] ?? '');
+
         if ($code === '' || $redirectUri === '' || $clientId === '') {
             return $this->erro(400, 'invalid_request', 'Parâmetros obrigatórios ausentes (code, redirect_uri, client_id).');
         }
 
-        $client = $this->buscarCliente($clientId);
-        if ($client === null) {
-            return $this->erro(401, 'invalid_client', 'Cliente OAuth desconhecido.');
-        }
-        if ($client['client_secret_hash'] !== null
-            && (!is_string($clientSecret) || !hash_equals($client['client_secret_hash'], hash('sha256', $clientSecret)))) {
-            return $this->erro(401, 'invalid_client', 'client_secret inválido.');
+        $client = $this->autenticarCliente($clientId, $clientSecret);
+        if ($client instanceof ResponseInterface) {
+            return $client;
         }
 
         $codes    = model(McpOAuthCodeModel::class);
@@ -317,15 +327,115 @@ class OAuth extends BaseController
             return $this->erro(400, 'invalid_grant', 'Usuário associado ao código não existe ou está bloqueado.');
         }
 
+        return $this->emitirTokens($usuario, $client, null);
+    }
+
+    /**
+     * grant_type=refresh_token: emite novo access token e devolve o MESMO refresh
+     * token com a validade estendida (o Gemini pede que não haja rotação).
+     *
+     * @param mixed $clientSecret
+     */
+    private function renovarToken(string $refreshToken, string $clientId, $clientSecret): ResponseInterface
+    {
+        if ($refreshToken === '' || $clientId === '') {
+            return $this->erro(400, 'invalid_request', 'Parâmetros obrigatórios ausentes (refresh_token, client_id).');
+        }
+
+        $client = $this->autenticarCliente($clientId, $clientSecret);
+        if ($client instanceof ResponseInterface) {
+            return $client;
+        }
+
+        $registro = model(McpOAuthRefreshTokenModel::class)->buscarPorToken($refreshToken);
+        if ($registro === null || $registro['client_id'] !== $clientId || $registro['revoked_at'] !== null
+            || strtotime((string) $registro['expires_at']) < time()) {
+            return $this->erro(400, 'invalid_grant', 'Refresh token inválido, expirado ou revogado.');
+        }
+
+        $usuario = auth()->getProvider()->findById((int) $registro['usuario_id']);
+        if ($usuario === null || $usuario->isBanned()) {
+            return $this->erro(400, 'invalid_grant', 'Usuário associado ao token não existe ou está bloqueado.');
+        }
+
+        // O access token anterior deixa de valer.
+        if (!empty($registro['access_token_id'])) {
+            $antigo = $usuario->getAccessTokenById((int) $registro['access_token_id']);
+            if ($antigo !== null) {
+                $usuario->revokeAccessTokenBySecret($antigo->secret);
+            }
+        }
+
+        return $this->emitirTokens($usuario, $client, $registro + ['raw' => $refreshToken]);
+    }
+
+    /**
+     * Gera o access token (PAT do Shield com escopo mcp) e cria ou estende o refresh token.
+     *
+     * @param array|null $refresh Registro do refresh token existente (com 'raw'), ou null para criar um novo.
+     */
+    private function emitirTokens(User $usuario, array $client, ?array $refresh): ResponseInterface
+    {
         $nomeToken   = mb_substr((string) ($client['client_name'] ?: 'Conector'), 0, 240) . ' (OAuth)';
         $accessToken = $usuario->generateAccessToken($nomeToken, [OAuthSupport::SCOPE]);
 
-        return $this->json(200, [
+        $resposta = [
             'access_token' => $accessToken->raw_token,
             'token_type'   => 'Bearer',
             'expires_in'   => (int) config('AuthToken')->unusedTokenLifetime,
             'scope'        => OAuthSupport::SCOPE,
-        ], ['Cache-Control' => 'no-store', 'Pragma' => 'no-cache']);
+        ];
+
+        try {
+            $refreshes = model(McpOAuthRefreshTokenModel::class);
+            $expira    = date('Y-m-d H:i:s', time() + OAuthSupport::REFRESH_TTL);
+
+            if ($refresh === null) {
+                $rawRefresh = bin2hex(random_bytes(32));
+                $ok         = $refreshes->insert([
+                    'token_hash'      => hash('sha256', $rawRefresh),
+                    'client_id'       => $client['client_id'],
+                    'usuario_id'      => (int) $usuario->id,
+                    'scope'           => OAuthSupport::SCOPE,
+                    'access_token_id' => (int) $accessToken->id,
+                    'expires_at'      => $expira,
+                    'created_at'      => date('Y-m-d H:i:s'),
+                ]);
+                if ($ok === false) {
+                    throw new \RuntimeException($refreshes->db->error()['message'] ?? 'erro desconhecido');
+                }
+            } else {
+                $rawRefresh = $refresh['raw'];
+                $refreshes->update($refresh['id'], ['access_token_id' => (int) $accessToken->id, 'expires_at' => $expira]);
+            }
+            $resposta['refresh_token'] = $rawRefresh;
+        } catch (\Throwable $e) {
+            // Normalmente: migration do refresh token ainda não executada. O access token continua válido.
+            log_message('error', '[MCP] falha ao gravar refresh token: ' . $e->getMessage());
+        }
+
+        return $this->json(200, $resposta, ['Cache-Control' => 'no-store', 'Pragma' => 'no-cache']);
+    }
+
+    /**
+     * Confere client_id e, para clientes confidenciais, o client_secret.
+     *
+     * @param mixed $clientSecret
+     *
+     * @return array|ResponseInterface O cliente, ou a resposta de erro 401.
+     */
+    private function autenticarCliente(string $clientId, $clientSecret)
+    {
+        $client = $this->buscarCliente($clientId);
+        if ($client === null) {
+            return $this->erro(401, 'invalid_client', 'Cliente OAuth desconhecido.');
+        }
+        if ($client['client_secret_hash'] !== null
+            && (!is_string($clientSecret) || !hash_equals($client['client_secret_hash'], hash('sha256', $clientSecret)))) {
+            return $this->erro(401, 'invalid_client', 'client_secret inválido.');
+        }
+
+        return $client;
     }
 
     /** POST /oauth/revoke (RFC 7009) — revoga um token de acesso do Shield. */
@@ -346,6 +456,18 @@ class OAuth extends BaseController
         $rawToken = trim((string) ($params['token'] ?? ''));
         if ($rawToken !== '') {
             try {
+                // Refresh token: revoga ele e o access token vinculado.
+                $refreshes = model(McpOAuthRefreshTokenModel::class);
+                $refresh   = $refreshes->buscarPorToken($rawToken);
+                if ($refresh !== null) {
+                    $refreshes->update($refresh['id'], ['revoked_at' => date('Y-m-d H:i:s')]);
+                    $usuario = auth()->getProvider()->findById((int) $refresh['usuario_id']);
+                    $antigo  = ($usuario !== null && !empty($refresh['access_token_id'])) ? $usuario->getAccessTokenById((int) $refresh['access_token_id']) : null;
+                    if ($antigo !== null) {
+                        $usuario->revokeAccessTokenBySecret($antigo->secret);
+                    }
+                }
+
                 $identityModel = model(\CodeIgniter\Shield\Models\UserIdentityModel::class);
                 $token         = $identityModel->getAccessTokenByRawToken($rawToken);
                 if ($token !== null && $token->can(OAuthSupport::SCOPE)) {
