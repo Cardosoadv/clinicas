@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Libraries\Mcp;
 
+use CodeIgniter\HTTP\RequestInterface;
+
 /** Funções puras do fluxo OAuth 2.1 do MCP (PKCE, redirect_uri, URLs). */
 final class OAuthSupport
 {
@@ -47,9 +49,41 @@ final class OAuthSupport
         return strtoupper($method) === 'S256' ? null : 'Apenas code_challenge_method=S256 é suportado.';
     }
 
+    /**
+     * URL base pública da aplicação (sem index.php e sem barra final).
+     * Usa base_url() em vez de site_url() para nunca incluir /index.php mesmo
+     * se app.indexPage estiver definido no .env do servidor.
+     */
+    public static function baseUrl(string $path = ''): string
+    {
+        $base = rtrim(base_url(), '/');
+
+        return $path === '' ? $base : $base . '/' . ltrim($path, '/');
+    }
+
     /** URL de metadados do recurso protegido (RFC 9728), anunciada no WWW-Authenticate. */
     public static function metadataUrl(): string
     {
-        return rtrim(site_url(), '/') . '/.well-known/oauth-protected-resource';
+        return self::baseUrl('.well-known/oauth-protected-resource');
+    }
+
+    /**
+     * Lê o header Authorization com fallback para variáveis CGI/FastCGI e
+     * redirects internos do Apache (HTTP_AUTHORIZATION / REDIRECT_HTTP_AUTHORIZATION).
+     */
+    public static function authorizationHeader(RequestInterface $request): string
+    {
+        $header = $request->getHeaderLine('Authorization');
+        if ($header !== '') {
+            return $header;
+        }
+
+        foreach (['HTTP_AUTHORIZATION', 'REDIRECT_HTTP_AUTHORIZATION'] as $key) {
+            if (!empty($_SERVER[$key]) && is_string($_SERVER[$key])) {
+                return $_SERVER[$key];
+            }
+        }
+
+        return '';
     }
 }

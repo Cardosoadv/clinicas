@@ -20,7 +20,7 @@
 </style>
 </head>
 <body>
-<form class="card" method="post" action="<?= esc(site_url('oauth/authorize'), 'attr') ?>">
+<form class="card" method="post" action="<?= esc(\App\Libraries\Mcp\OAuthSupport::baseUrl('oauth/authorize'), 'attr') ?>">
   <h1>Autorizar acesso de IA externa</h1>
   <p><strong><?= esc($client['client_name'] ?: 'Um cliente MCP externo') ?></strong> quer se conectar ao sistema da clínica em seu nome,
      para incluir clientes, pacientes e agendamentos. Entre com seu usuário do sistema para permitir. Você pode revogar o acesso depois.</p>

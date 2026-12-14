@@ -5,6 +5,7 @@ namespace Config;
 use App\Filters\ApiAuth;
 use App\Filters\ApiPermission;
 use App\Filters\McpAuth;
+use App\Filters\McpCors;
 use CodeIgniter\Config\Filters as BaseFilters;
 use CodeIgniter\Filters\Cors;
 use CodeIgniter\Filters\CSRF;
@@ -43,6 +44,7 @@ class Filters extends BaseFilters
         // Mesma checagem de sessão, mas responde com JSON 401/403 — usado pelas rotas api/v1/*.
         'apiauth'       => ApiAuth::class,
         'mcpauth'       => McpAuth::class,
+        'mcpcors'       => McpCors::class,
         // Exige uma permissão do Shield e responde com JSON 403 (ex.: apipermission:documentacao.editar).
         'apipermission' => ApiPermission::class,
     ];
@@ -83,7 +85,13 @@ class Filters extends BaseFilters
      */
     public array $globals = [
         'before' => [
-            'cors',
+            'cors' => [
+                'except' => [
+                    'mcp',
+                    'oauth/*',
+                    '.well-known/*',
+                ],
+            ],
             // 'honeypot',
             // 'csrf',
             // 'invalidchars',
@@ -118,5 +126,10 @@ class Filters extends BaseFilters
      *
      * @var array<string, array<string, list<string>>>
      */
-    public array $filters = [];
+    public array $filters = [
+        'mcpcors' => [
+            'before' => ['mcp', 'oauth/*', '.well-known/*'],
+            'after'  => ['mcp', 'oauth/*', '.well-known/*'],
+        ],
+    ];
 }

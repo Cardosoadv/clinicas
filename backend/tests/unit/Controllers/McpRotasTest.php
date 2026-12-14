@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Unit\Controllers;
 
 use App\Filters\McpAuth;
+use App\Filters\McpCors;
 use CodeIgniter\HTTP\IncomingRequest;
 use CodeIgniter\Router\RouteCollection;
 use CodeIgniter\Test\CIUnitTestCase;
@@ -19,6 +20,7 @@ final class McpRotasTest extends CIUnitTestCase
     protected function tearDown(): void
     {
         putenv('mcp.apiToken');
+        unset($_SERVER['HTTP_AUTHORIZATION'], $_SERVER['REDIRECT_HTTP_AUTHORIZATION']);
         parent::tearDown();
     }
 
@@ -28,12 +30,15 @@ final class McpRotasTest extends CIUnitTestCase
         require APPPATH . 'Config/Routes.php';
 
         $this->assertSame(['mcpauth'], (array) $routes->getRoutesOptions('mcp', 'POST')['filter']);
+        $this->assertSame(['mcpauth'], (array) $routes->getRoutesOptions('mcp', 'DELETE')['filter']);
         $this->assertSame('\App\Controllers\V1\Mcp::handle', $routes->getRoutes('POST')['mcp']);
+        $this->assertSame('\App\Controllers\V1\Mcp::notAllowed', $routes->getRoutes('DELETE')['mcp']);
     }
 
-    private function request(?string $authorization): IncomingRequest
+    private function request(?string $authorization, string $method = 'POST'): IncomingRequest
     {
         $request = service('incomingrequest', null, false);
+        $request->setMethod($method);
         if ($authorization !== null) {
             $request->setHeader('Authorization', $authorization);
         }
@@ -54,15 +59,23 @@ final class McpRotasTest extends CIUnitTestCase
         $this->assertArrayHasKey('.well-known/openid-configuration', $routes->getRoutes('GET'));
     }
 
-    public function testSemHeaderResponde401ComDescobertaOAuth(): void
+    public function testSemHeaderResponde401ComDescobertaOAuthSemIndexPhpECors(): void
     {
         putenv('mcp.apiToken');
 
         $res = (new McpAuth())->before($this->request(null));
 
         $this->assertSame(401, $res->getStatusCode());
-        $this->assertStringContainsString('resource_metadata="', $res->getHeaderLine('WWW-Authenticate'));
-        $this->assertStringContainsString('/.well-known/oauth-protected-resource', $res->getHeaderLine('WWW-Authenticate'));
+        $www = $res->getHeaderLine('WWW-Authenticate');
+        $this->assertStringContainsString('resource_metadata="', $www);
+        $this->assertStringContainsString('/.well-known/oauth-protected-resource', $www);
+        $this->assertStringNotContainsString('index.php', $www);
+        $this->assertStringContainsString('scope="mcp"', $www);
+        $this->assertSame('*', $res->getHeaderLine('Access-Control-Allow-Origin'));
+
+        $body = json_decode((string) $res->getBody(), true);
+        $this->assertSame('2.0', $body['jsonrpc']);
+        $this->assertSame(-32001, $body['error']['code']);
     }
 
     public function testTokenEstaticoCurtoDemaisNaoEhAceito(): void
@@ -85,5 +98,35 @@ final class McpRotasTest extends CIUnitTestCase
         putenv('mcp.apiToken=' . self::TOKEN);
 
         $this->assertNull((new McpAuth())->before($this->request('Bearer ' . self::TOKEN)));
+    }
+
+    public function testAceitaAuthorizationViaRedirectHttpAuthorization(): void
+    {
+        putenv('mcp.apiToken=' . self::TOKEN);
+        $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] = 'Bearer ' . self::TOKEN;
+
+        $this->assertNull((new McpAuth())->before($this->request(null)));
+    }
+
+    public function testMcpCorsRespondePreflight204ComHeadersNecessarios(): void
+    {
+        $res = (new McpCors())->before($this->request(null, 'OPTIONS'));
+
+        $this->assertNotNull($res);
+        $this->assertSame(204, $res->getStatusCode());
+        $this->assertSame('*', $res->getHeaderLine('Access-Control-Allow-Origin'));
+        $this->assertStringContainsString('Authorization', $res->getHeaderLine('Access-Control-Allow-Headers'));
+        $this->assertStringContainsString('MCP-Protocol-Version', $res->getHeaderLine('Access-Control-Allow-Headers'));
+        $this->assertStringContainsString('DELETE', $res->getHeaderLine('Access-Control-Allow-Methods'));
+    }
+
+    public function testFiltrosAplicamMcpCorsEmVezDoCorsRestritoDoSpa(): void
+    {
+        $filters = config('Filters');
+
+        $this->assertContains('mcp', $filters->globals['before']['cors']['except']);
+        $this->assertContains('oauth/*', $filters->globals['before']['cors']['except']);
+        $this->assertContains('.well-known/*', $filters->globals['before']['cors']['except']);
+        $this->assertArrayHasKey('mcpcors', $filters->filters);
     }
 }

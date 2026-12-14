@@ -44,4 +44,13 @@ final class OAuthSupportTest extends CIUnitTestCase
         $this->assertNull(OAuthSupport::validarPkce(false, 'abc', 's256'));
         $this->assertNotNull(OAuthSupport::validarPkce(false, 'abc', 'plain'));
     }
+
+    public function testUrlsOAuthNuncaContemIndexPhp(): void
+    {
+        $this->assertStringNotContainsString('index.php', OAuthSupport::baseUrl());
+        $this->assertStringNotContainsString('index.php', OAuthSupport::baseUrl('oauth/authorize'));
+        $this->assertStringEndsWith('/oauth/authorize', OAuthSupport::baseUrl('oauth/authorize'));
+        $this->assertStringNotContainsString('index.php', OAuthSupport::metadataUrl());
+        $this->assertStringEndsWith('/.well-known/oauth-protected-resource', OAuthSupport::metadataUrl());
+    }
 }

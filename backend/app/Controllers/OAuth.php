@@ -30,7 +30,7 @@ class OAuth extends BaseController
 
     public function protectedResourceMetadata(): ResponseInterface
     {
-        $base = rtrim(site_url(), '/');
+        $base = OAuthSupport::baseUrl();
 
         return $this->json(200, [
             'resource'                 => $base . '/mcp',
@@ -38,12 +38,12 @@ class OAuth extends BaseController
             'authorization_servers'    => [$base],
             'scopes_supported'         => [OAuthSupport::SCOPE],
             'bearer_methods_supported' => ['header'],
-        ], ['Cache-Control' => 'max-age=3600']);
+        ], ['Cache-Control' => 'no-store, max-age=0, no-cache']);
     }
 
     public function authorizationServerMetadata(): ResponseInterface
     {
-        $base = rtrim(site_url(), '/');
+        $base = OAuthSupport::baseUrl();
 
         return $this->json(200, [
             'issuer'                                => $base,
@@ -52,10 +52,11 @@ class OAuth extends BaseController
             'registration_endpoint'                 => $base . '/oauth/register',
             'scopes_supported'                      => [OAuthSupport::SCOPE],
             'response_types_supported'              => ['code'],
+            'response_modes_supported'              => ['query'],
             'grant_types_supported'                 => ['authorization_code'],
             'code_challenge_methods_supported'      => ['S256'],
             'token_endpoint_auth_methods_supported' => self::AUTH_METHODS,
-        ], ['Cache-Control' => 'max-age=3600']);
+        ], ['Cache-Control' => 'no-store, max-age=0, no-cache']);
     }
 
     /** RFC 7591 — o Claude chama sozinho na primeira conexão. */
@@ -88,6 +89,9 @@ class OAuth extends BaseController
         }
 
         $name = isset($dados['client_name']) && is_string($dados['client_name']) ? substr(trim($dados['client_name']), 0, 255) : null;
+        if ($name === '') {
+            $name = null;
+        }
 
         try {
             [$clientId, $secret] = $this->criarCliente($name, $redirectUris, $method);
@@ -101,14 +105,18 @@ class OAuth extends BaseController
         $resposta = [
             'client_id'                  => $clientId,
             'client_id_issued_at'        => time(),
-            'client_name'                => $name,
             'redirect_uris'              => $redirectUris,
             'token_endpoint_auth_method' => $method,
             'grant_types'                => ['authorization_code'],
             'response_types'             => ['code'],
+            'scope'                      => OAuthSupport::SCOPE,
         ];
+        if ($name !== null) {
+            $resposta['client_name'] = $name;
+        }
         if ($secret !== null) {
-            $resposta['client_secret'] = $secret;
+            $resposta['client_secret']            = $secret;
+            $resposta['client_secret_expires_at'] = 0;
         }
 
         return $this->json(201, $resposta, ['Cache-Control' => 'no-store']);
@@ -124,7 +132,8 @@ class OAuth extends BaseController
         $clientId = bin2hex(random_bytes(16));
         $secret   = $method !== 'none' ? bin2hex(random_bytes(32)) : null;
 
-        model(McpOAuthClientModel::class)->insert([
+        $model = model(McpOAuthClientModel::class);
+        $ok    = $model->insert([
             'client_id'                  => $clientId,
             'client_secret_hash'         => $secret !== null ? hash('sha256', $secret) : null,
             'client_name'                => $nome,
@@ -132,6 +141,11 @@ class OAuth extends BaseController
             'token_endpoint_auth_method' => $method,
             'created_at'                 => date('Y-m-d H:i:s'),
         ]);
+
+        if ($ok === false) {
+            $erroDb = $model->db->error();
+            throw new \RuntimeException('Falha ao gravar cliente OAuth: ' . ($erroDb['message'] ?? 'erro desconhecido'));
+        }
 
         return [$clientId, $secret];
     }
@@ -144,7 +158,7 @@ class OAuth extends BaseController
             'redirect_uri'          => (string) $this->request->getGet('redirect_uri'),
             'state'                 => (string) ($this->request->getGet('state') ?? ''),
             'code_challenge'        => (string) $this->request->getGet('code_challenge'),
-            'code_challenge_method' => (string) ($this->request->getGet('code_challenge_method') ?? 'S256'),
+            'code_challenge_method' => (string) ($this->request->getGet('code_challenge_method') ?: 'S256'),
         ];
 
         $client = $this->buscarCliente($p['client_id']);
@@ -204,7 +218,8 @@ class OAuth extends BaseController
         }
 
         $codigo = bin2hex(random_bytes(32));
-        model(McpOAuthCodeModel::class)->insert([
+        $codes  = model(McpOAuthCodeModel::class);
+        $ok     = $codes->insert([
             'code_hash'             => hash('sha256', $codigo),
             'client_id'             => $p['client_id'],
             'usuario_id'            => (int) $usuario->id,
@@ -215,6 +230,11 @@ class OAuth extends BaseController
             'expires_at'            => date('Y-m-d H:i:s', time() + OAuthSupport::CODE_TTL),
             'created_at'            => date('Y-m-d H:i:s'),
         ]);
+        if ($ok === false) {
+            log_message('error', '[MCP] falha ao gravar código OAuth: ' . ($codes->db->error()['message'] ?? 'erro desconhecido'));
+
+            return $this->pagina($client, $p, 'Erro interno ao gerar código de autorização. Tente novamente.', 500);
+        }
 
         $query = ['code' => $codigo];
         if ($p['state'] !== '') {
@@ -229,8 +249,14 @@ class OAuth extends BaseController
     {
         $params = $this->request->getPost();
         if ($params === []) {
-            $json   = json_decode((string) $this->request->getBody(), true);
-            $params = is_array($json) ? $json : [];
+            $body = (string) $this->request->getBody();
+            $json = json_decode($body, true);
+            if (is_array($json)) {
+                $params = $json;
+            } elseif ($body !== '') {
+                parse_str($body, $parsed);
+                $params = is_array($parsed) ? $parsed : [];
+            }
         }
 
         if (($params['grant_type'] ?? null) !== 'authorization_code') {
@@ -281,7 +307,7 @@ class OAuth extends BaseController
 
         // Uso único: marca antes de emitir o token (UPDATE condicional evita corrida entre duas trocas).
         $codes->builder()->where('id', $registro['id'])->where('used_at', null)->update(['used_at' => date('Y-m-d H:i:s')]);
-        if (db_connect()->affectedRows() !== 1) {
+        if ($codes->db->affectedRows() !== 1) {
             return $this->erro(400, 'invalid_grant', 'Código de autorização inválido, expirado ou já utilizado.');
         }
 
@@ -290,7 +316,8 @@ class OAuth extends BaseController
             return $this->erro(400, 'invalid_grant', 'Usuário associado ao código não existe ou está bloqueado.');
         }
 
-        $accessToken = $usuario->generateAccessToken(($client['client_name'] ?: 'Conector') . ' (OAuth)', [OAuthSupport::SCOPE]);
+        $nomeToken   = mb_substr((string) ($client['client_name'] ?: 'Conector'), 0, 240) . ' (OAuth)';
+        $accessToken = $usuario->generateAccessToken($nomeToken, [OAuthSupport::SCOPE]);
 
         return $this->json(200, [
             'access_token' => $accessToken->raw_token,
@@ -334,6 +361,7 @@ class OAuth extends BaseController
     private function pagina(array $client, array $p, ?string $erro, int $status = 200): ResponseInterface
     {
         return $this->response->setStatusCode($status)
+            ->removeHeader('Cache-Control')
             ->setHeader('Cache-Control', 'no-store')
             ->setHeader('X-Frame-Options', 'DENY')
             ->setContentType('text/html')
@@ -370,6 +398,9 @@ class OAuth extends BaseController
     {
         $this->response->setStatusCode($status)->setContentType('application/json');
         foreach ($headers as $k => $v) {
+            if (strtolower($k) === 'cache-control') {
+                $this->response->removeHeader('Cache-Control');
+            }
             $this->response->setHeader($k, $v);
         }
 
@@ -379,7 +410,7 @@ class OAuth extends BaseController
     /** client_secret_basic (RFC 6749 §2.3.1): id e segredo vêm form-urlencoded antes do Base64. */
     private function extrairBasicAuth(): ?array
     {
-        $header = $this->request->getHeaderLine('Authorization');
+        $header = OAuthSupport::authorizationHeader($this->request);
         if (stripos($header, 'Basic ') !== 0) {
             return null;
         }
