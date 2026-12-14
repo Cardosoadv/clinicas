@@ -11,7 +11,8 @@
     # .well-known/oauth-*, .well-known/openid-configuration) são do backend —
     # sem isto caem no fallback do SPA e devolvem HTML em vez de JSON.
     RewriteRule ^mcp/?$ backend/public/index.php/mcp [L,QSA]
-    RewriteRule ^(api/.*|oauth/.*|\.well-known/(oauth-.*|openid-configuration.*))$ backend/public/index.php/$1 [L,QSA]
+    RewriteRule ^(\.well-known/(oauth-.*?|openid-configuration.*?))/?$ backend/public/index.php/$1 [L,QSA]
+    RewriteRule ^(api/.*|oauth/.*)$ backend/public/index.php/$1 [L,QSA]
     
     # 2. Redireciona acessos diretos à pasta backend para o seu public
     RewriteCond %{REQUEST_URI} /backend/ [NC]

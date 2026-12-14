@@ -16,7 +16,9 @@ Options -Indexes
 	# http://httpd.apache.org/docs/current/mod/mod_rewrite.html#rewritebase
 	# RewriteBase /
 
-	# Redirect Trailing Slashes...
+	# Redirect Trailing Slashes (somente em requisições externas diretas;
+	# nunca em rewrites internos vindos do .htaccess da raiz).
+	RewriteCond %{ENV:REDIRECT_STATUS} ^$
 	RewriteCond %{REQUEST_FILENAME} !-d
 	RewriteCond %{REQUEST_URI} (.+)/$
 	RewriteRule ^ %1 [L,R=301]
