@@ -34,12 +34,14 @@ class OAuth extends BaseController
     {
         $base = OAuthSupport::baseUrl();
 
+        // Mesmo formato do financas (que o Gemini aceita), incluindo resource_documentation.
         return $this->json(200, [
             'resource'                 => $base . '/mcp',
-            'resource_name'            => 'Clínicas',
             'authorization_servers'    => [$base],
             'scopes_supported'         => [OAuthSupport::SCOPE],
             'bearer_methods_supported' => ['header'],
+            'resource_name'            => 'Clínicas MCP Server',
+            'resource_documentation'   => $base . '/',
         ], ['Cache-Control' => 'no-store, max-age=0, no-cache']);
     }
 
@@ -59,6 +61,7 @@ class OAuth extends BaseController
             'grant_types_supported'                 => OAuthSupport::GRANT_TYPES,
             'code_challenge_methods_supported'      => ['S256'],
             'token_endpoint_auth_methods_supported' => self::AUTH_METHODS,
+            'service_documentation'                 => $base . '/',
         ], ['Cache-Control' => 'no-store, max-age=0, no-cache']);
     }
 
