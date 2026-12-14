@@ -27,7 +27,10 @@ class McpCors implements FilterInterface
         $response = self::applyHeaders(service('response'));
 
         if (strtoupper($request->getMethod()) === 'OPTIONS') {
-            return $response->setStatusCode(204)->setBody('');
+            $response->setStatusCode(204)->setBody('');
+            McpRequestLog::registrar($request, $response);
+
+            return $response;
         }
 
         return null;

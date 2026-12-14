@@ -6,6 +6,7 @@ use App\Filters\ApiAuth;
 use App\Filters\ApiPermission;
 use App\Filters\McpAuth;
 use App\Filters\McpCors;
+use App\Filters\McpRequestLog;
 use CodeIgniter\Config\Filters as BaseFilters;
 use CodeIgniter\Filters\Cors;
 use CodeIgniter\Filters\CSRF;
@@ -45,6 +46,7 @@ class Filters extends BaseFilters
         'apiauth'       => ApiAuth::class,
         'mcpauth'       => McpAuth::class,
         'mcpcors'       => McpCors::class,
+        'mcplog'        => McpRequestLog::class,
         // Exige uma permissão do Shield e responde com JSON 403 (ex.: apipermission:documentacao.editar).
         'apipermission' => ApiPermission::class,
     ];
@@ -131,6 +133,10 @@ class Filters extends BaseFilters
         'mcpcors' => [
             'before' => ['mcp', 'mcp/.well-known/*', 'oauth/*', '.well-known/*'],
             'after'  => ['mcp', 'mcp/.well-known/*', 'oauth/*', '.well-known/*'],
+        ],
+        // Diagnóstico: registra pedidos/respostas do MCP e do OAuth em writable/logs/mcp-requests-*.log.
+        'mcplog' => [
+            'after' => ['mcp', 'mcp/*', 'oauth/*', '.well-known/*'],
         ],
     ];
 }

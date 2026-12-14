@@ -31,7 +31,7 @@ class McpAuth implements FilterInterface
         $token  = preg_match('/^Bearer\s+(.+)$/i', $header, $m) === 1 ? trim($m[1]) : '';
 
         if ($token === '') {
-            return $this->nao401('Token de acesso ao MCP ausente. Autentique via OAuth 2.1 ou envie "Authorization: Bearer <token>".');
+            return $this->nao401($request, 'Token de acesso ao MCP ausente. Autentique via OAuth 2.1 ou envie "Authorization: Bearer <token>".');
         }
 
         $estatico = (string) (getenv('mcp.apiToken') ?: '');
@@ -43,7 +43,7 @@ class McpAuth implements FilterInterface
             return null;
         }
 
-        return $this->nao401('Token de acesso ao MCP inválido, expirado ou revogado.');
+        return $this->nao401($request, 'Token de acesso ao MCP inválido, expirado ou revogado.');
     }
 
     public function after(RequestInterface $request, ResponseInterface $response, $arguments = null): void
@@ -75,7 +75,7 @@ class McpAuth implements FilterInterface
         }
     }
 
-    private function nao401(string $mensagem): ResponseInterface
+    private function nao401(RequestInterface $request, string $mensagem): ResponseInterface
     {
         $wwwAuthenticate = sprintf(
             'Bearer realm="Clinicas MCP", resource_metadata="%s", scope="%s"',
@@ -95,6 +95,9 @@ class McpAuth implements FilterInterface
                 ],
             ]);
 
-        return McpCors::applyHeaders($response);
+        $response = McpCors::applyHeaders($response);
+        McpRequestLog::registrar($request, $response);
+
+        return $response;
     }
 }
