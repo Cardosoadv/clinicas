@@ -26,7 +26,7 @@ use CodeIgniter\HTTP\ResponseInterface;
  */
 class OAuth extends BaseController
 {
-    private const AUTH_METHODS = ['client_secret_basic', 'client_secret_post', 'none'];
+    private const AUTH_METHODS = ['none', 'client_secret_post', 'client_secret_basic'];
 
     public function protectedResourceMetadata(): ResponseInterface
     {
@@ -50,6 +50,7 @@ class OAuth extends BaseController
             'authorization_endpoint'                => $base . '/oauth/authorize',
             'token_endpoint'                        => $base . '/oauth/token',
             'registration_endpoint'                 => $base . '/oauth/register',
+            'revocation_endpoint'                   => $base . '/oauth/revoke',
             'scopes_supported'                      => [OAuthSupport::SCOPE],
             'response_types_supported'              => ['code'],
             'response_modes_supported'              => ['query'],
@@ -322,8 +323,41 @@ class OAuth extends BaseController
         return $this->json(200, [
             'access_token' => $accessToken->raw_token,
             'token_type'   => 'Bearer',
+            'expires_in'   => (int) config('AuthToken')->unusedTokenLifetime,
             'scope'        => OAuthSupport::SCOPE,
         ], ['Cache-Control' => 'no-store', 'Pragma' => 'no-cache']);
+    }
+
+    /** POST /oauth/revoke (RFC 7009) — revoga um token de acesso do Shield. */
+    public function revoke(): ResponseInterface
+    {
+        $params = $this->request->getPost();
+        if ($params === []) {
+            $body = (string) $this->request->getBody();
+            $json = json_decode($body, true);
+            if (is_array($json)) {
+                $params = $json;
+            } elseif ($body !== '') {
+                parse_str($body, $parsed);
+                $params = is_array($parsed) ? $parsed : [];
+            }
+        }
+
+        $rawToken = trim((string) ($params['token'] ?? ''));
+        if ($rawToken !== '') {
+            try {
+                $identityModel = model(\CodeIgniter\Shield\Models\UserIdentityModel::class);
+                $token         = $identityModel->getAccessTokenByRawToken($rawToken);
+                if ($token !== null && $token->can(OAuthSupport::SCOPE)) {
+                    $identityModel->delete($token->id);
+                }
+            } catch (\Throwable $e) {
+                log_message('warning', '[MCP] falha ao revogar token OAuth: ' . $e->getMessage());
+            }
+        }
+
+        // RFC 7009 §2.2: sempre responde 200 OK mesmo que o token seja desconhecido ou já revogado.
+        return $this->json(200, ['revoked' => true], ['Cache-Control' => 'no-store']);
     }
 
     // ------------------------------------------------------------------

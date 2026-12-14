@@ -165,6 +165,7 @@ final class McpOAuthFlowTest extends CIUnitTestCase
         $tokenData = json_decode((string) $tokenRes->response()->getBody(), true);
         $this->assertSame('Bearer', $tokenData['token_type']);
         $this->assertSame('mcp', $tokenData['scope']);
+        $this->assertGreaterThan(0, $tokenData['expires_in']);
         $this->assertNotEmpty($tokenData['access_token']);
 
         // Reuso do mesmo código deve falhar (uso único)
@@ -209,6 +210,19 @@ final class McpOAuthFlowTest extends CIUnitTestCase
             'Authorization' => 'Bearer ' . $tokenData['access_token'],
         ])->delete('mcp');
         $delRes->assertStatus(405);
+
+        // 7. Revogação RFC 7009 invalida o token para chamadas futuras
+        $revokeRes = $this->post('oauth/revoke', ['token' => $tokenData['access_token']]);
+        $revokeRes->assertStatus(200);
+
+        $posRevogacao = $this->withHeaders([
+            'Authorization' => 'Bearer ' . $tokenData['access_token'],
+        ])->withBodyFormat('json')->post('mcp', [
+            'jsonrpc' => '2.0',
+            'id'      => 3,
+            'method'  => 'ping',
+        ]);
+        $posRevogacao->assertStatus(401);
     }
 
     public function testRegistroClientePublicoOmiteClientSecretENomeVazio(): void

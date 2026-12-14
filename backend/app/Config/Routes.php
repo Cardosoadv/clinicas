@@ -52,6 +52,7 @@ $routes->post('oauth/register', 'OAuth::register');
 $routes->get('oauth/authorize', 'OAuth::authorize');
 $routes->post('oauth/authorize', 'OAuth::consent');
 $routes->post('oauth/token', 'OAuth::token');
+$routes->post('oauth/revoke', 'OAuth::revoke');
 
 $routes->group('', ['namespace' => 'App\Controllers\V1', 'filter' => 'mcpauth'], static function (RouteCollection $routes) {
     $routes->post('mcp', 'Mcp::handle');
