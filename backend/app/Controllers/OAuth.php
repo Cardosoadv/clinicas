@@ -62,6 +62,12 @@ class OAuth extends BaseController
         ], ['Cache-Control' => 'no-store, max-age=0, no-cache']);
     }
 
+    /** 404 em JSON para variantes de descoberta que não servimos (ver Routes.php). */
+    public function metadataNaoEncontrado(): ResponseInterface
+    {
+        return $this->json(404, [], ['Cache-Control' => 'no-store, max-age=0, no-cache']);
+    }
+
     /** RFC 7591 — o Claude chama sozinho na primeira conexão. */
     public function register(): ResponseInterface
     {

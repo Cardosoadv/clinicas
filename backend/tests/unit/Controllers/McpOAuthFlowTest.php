@@ -111,6 +111,24 @@ final class McpOAuthFlowTest extends CIUnitTestCase
         $this->assertStringEndsWith('/mcp', json_decode((string) $res->response()->getBody(), true)['resource']);
     }
 
+    /**
+     * O Gemini busca <issuer>/.well-known/oauth-authorization-server/<caminho do issuer>.
+     * Como no financas (que conecta), essa variante responde 404 em JSON; a sem sufixo continua 200.
+     */
+    public function testMetadadosDoAsComSufixoRespondem404Json(): void
+    {
+        foreach (['oauth-authorization-server/biacardoso', 'openid-configuration/biacardoso', 'oauth-authorization-server/biacardoso/mcp'] as $caminho) {
+            $res = $this->get('.well-known/' . $caminho);
+            $res->assertStatus(404);
+            $this->assertStringContainsString('application/json', $res->response()->getHeaderLine('Content-Type'));
+            $this->assertSame([], json_decode((string) $res->response()->getBody(), true));
+        }
+
+        $this->get('.well-known/oauth-authorization-server')->assertStatus(200);
+        $this->get('.well-known/openid-configuration')->assertStatus(200);
+        $this->get('.well-known/oauth-protected-resource/biacardoso/mcp')->assertStatus(200);
+    }
+
     public function testPreflightOptionsNoMcpLiberaHeadersDoProtocolo(): void
     {
         $res = $this->withHeaders([

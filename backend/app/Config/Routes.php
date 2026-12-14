@@ -47,10 +47,14 @@ foreach (['', 'mcp/'] as $prefixo) {
     $routes->get($prefixo . '.well-known/oauth-protected-resource', 'OAuth::protectedResourceMetadata');
     $routes->get($prefixo . '.well-known/oauth-protected-resource/(:any)', 'OAuth::protectedResourceMetadata');
     $routes->get($prefixo . '.well-known/oauth-authorization-server', 'OAuth::authorizationServerMetadata');
-    $routes->get($prefixo . '.well-known/oauth-authorization-server/(:any)', 'OAuth::authorizationServerMetadata');
     // Alguns clientes (fallback do MCP para issuer com subcaminho) procuram o OIDC discovery.
     $routes->get($prefixo . '.well-known/openid-configuration', 'OAuth::authorizationServerMetadata');
-    $routes->get($prefixo . '.well-known/openid-configuration/(:any)', 'OAuth::authorizationServerMetadata');
+    // Metadados do AS com sufixo (ex.: /biacardoso/.well-known/oauth-authorization-server/biacardoso)
+    // respondem 404 em JSON, como no financas: o Gemini monta essa URL e, se ela responder 200,
+    // desiste do OAuth e mostra "Verifique o URL e tente de novo"; com 404 ele segue para
+    // /.well-known/oauth-authorization-server sem sufixo e conecta.
+    $routes->get($prefixo . '.well-known/oauth-authorization-server/(:any)', 'OAuth::metadataNaoEncontrado');
+    $routes->get($prefixo . '.well-known/openid-configuration/(:any)', 'OAuth::metadataNaoEncontrado');
 }
 $routes->post('oauth/register', 'OAuth::register');
 $routes->get('oauth/authorize', 'OAuth::authorize');
