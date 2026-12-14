@@ -20,7 +20,7 @@ use Throwable;
 class McpServer
 {
     /** Versões do protocolo aceitas, da mais nova para a mais antiga. */
-    public const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
+    public const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
     public const ERR_PARSE            = -32700;
     public const ERR_INVALID_REQUEST  = -32600;

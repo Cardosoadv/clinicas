@@ -56,6 +56,7 @@ $routes->post('oauth/token', 'OAuth::token');
 $routes->group('', ['namespace' => 'App\Controllers\V1', 'filter' => 'mcpauth'], static function (RouteCollection $routes) {
     $routes->post('mcp', 'Mcp::handle');
     $routes->get('mcp', 'Mcp::notAllowed');
+    $routes->delete('mcp', 'Mcp::notAllowed');
 });
 
 /*

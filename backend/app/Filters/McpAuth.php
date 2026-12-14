@@ -27,11 +27,11 @@ class McpAuth implements FilterInterface
 
     public function before(RequestInterface $request, $arguments = null)
     {
-        $header = $request->getHeaderLine('Authorization');
+        $header = OAuthSupport::authorizationHeader($request);
         $token  = preg_match('/^Bearer\s+(.+)$/i', $header, $m) === 1 ? trim($m[1]) : '';
 
         if ($token === '') {
-            return $this->nao401('Token de acesso ao MCP ausente.');
+            return $this->nao401('Token de acesso ao MCP ausente. Autentique via OAuth 2.1 ou envie "Authorization: Bearer <token>".');
         }
 
         $estatico = (string) (getenv('mcp.apiToken') ?: '');
@@ -54,16 +54,20 @@ class McpAuth implements FilterInterface
     {
         try {
             $authenticator = auth('tokens')->getAuthenticator();
+            $result        = $authenticator->check(['token' => $token]);
 
-            if (!$authenticator->attempt(['token' => $token])->isOK()) {
+            if (!$result->isOK()) {
                 return false;
             }
 
-            $usuario = $authenticator->getUser();
+            $usuario = $result->extraInfo();
+            if ($usuario === null || $usuario->isBanned() || !$usuario->tokenCan(OAuthSupport::SCOPE)) {
+                return false;
+            }
 
-            return $usuario !== null
-                && !$usuario->isBanned()
-                && $usuario->tokenCan(OAuthSupport::SCOPE);
+            $authenticator->login($usuario);
+
+            return true;
         } catch (\Throwable $e) {
             log_message('error', '[MCP] falha ao validar token: ' . $e->getMessage());
 
@@ -73,9 +77,24 @@ class McpAuth implements FilterInterface
 
     private function nao401(string $mensagem): ResponseInterface
     {
-        return service('response')
+        $wwwAuthenticate = sprintf(
+            'Bearer realm="Clinicas MCP", resource_metadata="%s", scope="%s"',
+            OAuthSupport::metadataUrl(),
+            OAuthSupport::SCOPE
+        );
+
+        $response = service('response')
             ->setStatusCode(401)
-            ->setHeader('WWW-Authenticate', 'Bearer resource_metadata="' . OAuthSupport::metadataUrl() . '"')
-            ->setJSON(['status' => 'error', 'message' => $mensagem]);
+            ->setHeader('WWW-Authenticate', $wwwAuthenticate)
+            ->setJSON([
+                'jsonrpc' => '2.0',
+                'id'      => null,
+                'error'   => [
+                    'code'    => -32001,
+                    'message' => $mensagem,
+                ],
+            ]);
+
+        return McpCors::applyHeaders($response);
     }
 }
