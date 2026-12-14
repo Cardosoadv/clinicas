@@ -81,6 +81,31 @@ final class McpOAuthFlowTest extends CIUnitTestCase
         $this->assertSame(['query'], $server['response_modes_supported']);
     }
 
+    /**
+     * O Gemini acrescenta /.well-known/... à URL do MCP. Se ali vier o HTML do
+     * SPA (200), ele recusa o servidor com "Verifique o URL e tente de novo".
+     */
+    public function testDescobertaOAuthSobAUrlDoMcpRespondeJson(): void
+    {
+        $issuer = json_decode((string) $this->get('.well-known/oauth-authorization-server')->response()->getBody(), true)['issuer'];
+
+        foreach (['oauth-authorization-server', 'openid-configuration'] as $doc) {
+            $res = $this->get('mcp/.well-known/' . $doc);
+            $res->assertStatus(200);
+            $this->assertStringContainsString('application/json', $res->response()->getHeaderLine('Content-Type'));
+            $this->assertSame('*', $res->response()->getHeaderLine('Access-Control-Allow-Origin'));
+
+            $meta = json_decode((string) $res->response()->getBody(), true);
+            $this->assertSame($issuer, $meta['issuer']);
+            $this->assertContains('code', $meta['response_types_supported']);
+            $this->assertArrayHasKey('registration_endpoint', $meta);
+        }
+
+        $res = $this->get('mcp/.well-known/oauth-protected-resource');
+        $res->assertStatus(200);
+        $this->assertStringEndsWith('/mcp', json_decode((string) $res->response()->getBody(), true)['resource']);
+    }
+
     public function testPreflightOptionsNoMcpLiberaHeadersDoProtocolo(): void
     {
         $res = $this->withHeaders([

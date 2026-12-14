@@ -11,6 +11,10 @@
     # .well-known/oauth-*, .well-known/openid-configuration) são do backend —
     # sem isto caem no fallback do SPA e devolvem HTML em vez de JSON.
     RewriteRule ^mcp/?$ backend/public/index.php/mcp [L,QSA]
+    # O Gemini também procura a descoberta OAuth "dentro" da URL do MCP
+    # (<url-do-mcp>/.well-known/...); sem isto o SPA devolve HTML com 200 e o
+    # Gemini recusa o servidor com "Verifique o URL e tente de novo".
+    RewriteRule ^mcp/(\.well-known/(oauth-.*?|openid-configuration.*?))/?$ backend/public/index.php/mcp/$1 [L,QSA]
     RewriteRule ^(\.well-known/(oauth-.*?|openid-configuration.*?))/?$ backend/public/index.php/$1 [L,QSA]
     RewriteRule ^(api/.*|oauth/.*)$ backend/public/index.php/$1 [L,QSA]
     

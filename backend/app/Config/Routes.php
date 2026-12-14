@@ -41,13 +41,17 @@ $routes->group('api/v1/publico', ['namespace' => 'App\Controllers\V1'], static f
  * Servidor MCP (Model Context Protocol) para Claude/Gemini — autenticado por
  * token Bearer (OAuth 2.1 ou token estático; filtro 'mcpauth'), não por sessão. Veja docs/mcp.md.
  */
-$routes->get('.well-known/oauth-protected-resource', 'OAuth::protectedResourceMetadata');
-$routes->get('.well-known/oauth-protected-resource/(:any)', 'OAuth::protectedResourceMetadata');
-$routes->get('.well-known/oauth-authorization-server', 'OAuth::authorizationServerMetadata');
-$routes->get('.well-known/oauth-authorization-server/(:any)', 'OAuth::authorizationServerMetadata');
-// Alguns clientes (fallback do MCP para issuer com subcaminho) procuram o OIDC discovery.
-$routes->get('.well-known/openid-configuration', 'OAuth::authorizationServerMetadata');
-$routes->get('.well-known/openid-configuration/(:any)', 'OAuth::authorizationServerMetadata');
+// O Gemini acrescenta /.well-known/... à própria URL do MCP (sem ler o WWW-Authenticate);
+// responder JSON aqui evita que o pedido caia no SPA e devolva HTML.
+foreach (['', 'mcp/'] as $prefixo) {
+    $routes->get($prefixo . '.well-known/oauth-protected-resource', 'OAuth::protectedResourceMetadata');
+    $routes->get($prefixo . '.well-known/oauth-protected-resource/(:any)', 'OAuth::protectedResourceMetadata');
+    $routes->get($prefixo . '.well-known/oauth-authorization-server', 'OAuth::authorizationServerMetadata');
+    $routes->get($prefixo . '.well-known/oauth-authorization-server/(:any)', 'OAuth::authorizationServerMetadata');
+    // Alguns clientes (fallback do MCP para issuer com subcaminho) procuram o OIDC discovery.
+    $routes->get($prefixo . '.well-known/openid-configuration', 'OAuth::authorizationServerMetadata');
+    $routes->get($prefixo . '.well-known/openid-configuration/(:any)', 'OAuth::authorizationServerMetadata');
+}
 $routes->post('oauth/register', 'OAuth::register');
 $routes->get('oauth/authorize', 'OAuth::authorize');
 $routes->post('oauth/authorize', 'OAuth::consent');
