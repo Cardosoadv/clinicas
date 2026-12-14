@@ -88,6 +88,7 @@ class Filters extends BaseFilters
             'cors' => [
                 'except' => [
                     'mcp',
+                    'mcp/.well-known/*',
                     'oauth/*',
                     '.well-known/*',
                 ],
@@ -128,8 +129,8 @@ class Filters extends BaseFilters
      */
     public array $filters = [
         'mcpcors' => [
-            'before' => ['mcp', 'oauth/*', '.well-known/*'],
-            'after'  => ['mcp', 'oauth/*', '.well-known/*'],
+            'before' => ['mcp', 'mcp/.well-known/*', 'oauth/*', '.well-known/*'],
+            'after'  => ['mcp', 'mcp/.well-known/*', 'oauth/*', '.well-known/*'],
         ],
     ];
 }

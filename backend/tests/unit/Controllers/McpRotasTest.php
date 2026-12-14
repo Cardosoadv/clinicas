@@ -57,6 +57,10 @@ final class McpRotasTest extends CIUnitTestCase
         $this->assertArrayHasKey('.well-known/oauth-protected-resource', $routes->getRoutes('GET'));
         $this->assertArrayHasKey('.well-known/oauth-authorization-server', $routes->getRoutes('GET'));
         $this->assertArrayHasKey('.well-known/openid-configuration', $routes->getRoutes('GET'));
+        $this->assertArrayHasKey('mcp/.well-known/oauth-protected-resource', $routes->getRoutes('GET'));
+        $this->assertArrayHasKey('mcp/.well-known/oauth-authorization-server', $routes->getRoutes('GET'));
+        $this->assertArrayHasKey('mcp/.well-known/openid-configuration', $routes->getRoutes('GET'));
+        $this->assertArrayNotHasKey('filter', $routes->getRoutesOptions('mcp/.well-known/oauth-authorization-server', 'GET'));
     }
 
     public function testSemHeaderResponde401ComDescobertaOAuthSemIndexPhpECors(): void

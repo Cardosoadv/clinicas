@@ -67,6 +67,10 @@ RewriteRule ^\.well-known/(oauth-protected-resource|oauth-authorization-server|o
 
 Valide com `curl -i https://SEU-DOMINIO/.well-known/oauth-authorization-server/biacardoso` (deve ser JSON com `issuer` = `https://SEU-DOMINIO/biacardoso`).
 
+### Descoberta "dentro" da URL do MCP (Gemini)
+
+O Gemini também acrescenta `/.well-known/...` à própria URL do MCP (`https://SEU-DOMINIO/biacardoso/mcp/.well-known/oauth-authorization-server`, `.../openid-configuration`, `.../oauth-protected-resource`) e usa a primeira resposta que recebe. Se ali vier o HTML do SPA, a tela "Conectar-se a um servidor MCP" mostra **"Verifique o URL e tente de novo"**. O `.htaccess` do app encaminha esses caminhos ao backend, que responde com os mesmos metadados JSON. Valide com `curl -i https://SEU-DOMINIO/biacardoso/mcp/.well-known/oauth-authorization-server` (deve ser JSON, não HTML).
+
 ### Gemini com Client ID/Secret manuais
 
 Conectores que não fazem registro dinâmico (ex.: Gemini Enterprise) pedem Client ID, Client Secret, URL de autorização e URL de token. Gere o par com o redirect que o Gemini informar e use:
